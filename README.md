@@ -6,10 +6,11 @@ This crate provides an alternative to `async-trait` that avoids boxing (dynamic 
 
 ## Features
 
-- **Zero-Cost Abstractions**: Uses `impl Future` instead of `Box<dyn Future>`, avoiding heap allocations.
-- **Flexible Bounds**: Easily specify `Send`, `Sync`, `'static`, or other bounds for the returned future.
-- **Simple Usage**: Just add `#[morph]` attribute to your trait.
-- **Compatible**: Works with standard async syntax.
+- **Zero-Cost Abstractions**: Uses `impl Future` instead of `Box<dyn Future>`, avoiding heap allocations for futures.
+- **Explicit Bounds**: Easily specify `Send`, `Sync`, `'static`, or other bounds for the returned future.
+- **Static Dispatch**: ideal for high-performance generic code where dynamic dispatch is not required.
+- **Simple Usage**: Just add the `#[morph]` attribute to your trait.
+- **Standard Compatible**: Works with standard async syntax and requires Rust 1.75+.
 
 ## Installation
 
@@ -22,9 +23,9 @@ trait-morph = "0.1.0"
 
 ## Usage
 
-### Basic Usage
+### Basic Usage (Send)
 
-By default, applying `#[morph]` without arguments behaves similarly to `async_trait(?Send)`, but without boxing. To require `Send` (common for multi-threaded executors like Tokio), specify it as an argument:
+To require `Send` (common for multi-threaded executors like Tokio), specify it as an argument:
 
 ```rust
 use trait_morph::morph;
@@ -40,6 +41,14 @@ impl GreetingService for MyGreeter {
     async fn greet(&self, name: String) -> String {
         format!("Hello, {}!", name)
     }
+}
+```
+
+This expands roughly to:
+
+```rust
+pub trait GreetingService {
+    fn greet(&self, name: String) -> impl std::future::Future<Output = String> + Send;
 }
 ```
 
@@ -81,6 +90,25 @@ impl LocalWorker for MyLocalWorker {
 }
 ```
 
+## Comparison with `async-trait`
+
+| Feature | `async-trait` | `trait-morph` |
+| :--- | :--- | :--- |
+| **Return Type** | `Box<dyn Future<Output = T> + Send>` | `impl Future<Output = T> + Bounds` |
+| **Allocation** | Heap allocation (Box) | Zero allocation (Stack/Inline state machine) |
+| **Dispatch** | Dynamic (allows `dyn Trait`) | Static (generics only, `NOT` object safe) |
+| **Performance** | Slower (allocation + vtable) | Faster (monomorphized) |
+| **Flexibility** | flexible bounds configuration | Explicit bounds via macro args |
+
+**When to use `trait-morph`:**
+- You care about performance and want to avoid boxing.
+- You use the trait with generics (e.g., `fn run<S: Service>(s: S)`).
+- You are on Rust 1.75+ (stable RPITIT).
+
+**When to use `async-trait`:**
+- You need to use the trait as a trait object (e.g., `Box<dyn Service>`).
+- You are on an older Rust version.
+
 ## How it Works
 
 The macro transforms an async trait method:
@@ -92,11 +120,11 @@ trait MyTrait {
 }
 ```
 
-into an ordinary trait method returning `impl Future`:
+into an ordinary trait method returning `impl Future`. It also handles default implementations by wrapping the body in an `async move` block:
 
 ```rust
-// The macro also adds the bounds to the trait itself (supertraits)
-trait MyTrait: Send {
+trait MyTrait {
+    // The macro desugars the return type and bounds
     fn foo(&self) -> impl std::future::Future<Output = i32> + Send;
 }
 ```
